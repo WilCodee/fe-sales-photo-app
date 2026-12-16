@@ -31,6 +31,19 @@ Also needed:
 - The photo is never kept, only the confirmed data.
 - Single user, no login or payments."
 
+## Clarifications
+
+### Session 2026-12-16
+
+- Q: If pressing Send appears to fail or hangs, how should the app make sure a retry does not record
+  the same sales twice? → A: Each send carries a unique submission ID; the back end ignores a
+  repeated submission with the same ID, so retrying is always safe and the sales are recorded once.
+- Q: After how long should the app tell the owner that photo processing is taking longer than
+  usual and offer to keep waiting or try again? → A: 15 seconds.
+- Q: When a photo is processed successfully but no sales lines are found, what should the owner
+  see? → A: A clear message that no sales were found, with two choices: try another photo, or
+  add the rows manually.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Photograph a notebook page and see the extracted sales (Priority: P1)
@@ -61,6 +74,9 @@ table with uncertain rows visually highlighted.
    **Then** the quantity defaults to 1.
 5. **Given** the owner is on the capture screen, **When** she decides not to upload, **Then**
    she sees an empty state explaining how to take or select a photo.
+6. **Given** processing finishes with no sales lines found, **When** the owner sees the result,
+   **Then** a clear message says no sales were found and offers two choices: try another photo,
+   or add the rows manually.
 
 ---
 
@@ -162,13 +178,14 @@ send; confirm each shows a clear message and that retrying after a failed send k
 
 1. **Given** the photo cannot be read, **When** processing fails, **Then** the owner sees a
    clear message and can retry with a new photo.
-2. **Given** processing is taking longer than usual, **When** the wait becomes noticeably
-   long, **Then** the app shows a clear message that it is still working and offers to keep
+2. **Given** processing is taking longer than usual, **When** 15 seconds pass without it
+   finishing, **Then** the app shows a clear message that it is still working and offers to keep
    waiting or try again.
 3. **Given** the owner presses Send, **When** sending fails, **Then** the app shows a clear
    message, keeps every row and edit exactly as it was, and offers a retry.
-4. **Given** a send failed and the owner retries, **When** the retry succeeds, **Then** the
-   confirmed sales are recorded once and the success message is shown.
+4. **Given** a send failed or hung, **When** the owner retries, **Then** the retry reuses the
+   same submission identifier, the confirmed sales are recorded once even if the first attempt
+   also reached the back end, and the success message is shown.
 5. **Given** the owner has unsent edits in the preview, **When** she navigates away, **Then**
    the app warns her that unsent changes will be lost.
 
@@ -176,8 +193,11 @@ send; confirm each shows a clear message and that retrying after a failed send k
 
 ### Edge Cases
 
-- What happens when the photo shows a page with no readable sales lines (blank or unreadable)?
-  The app shows a clear message and lets the owner retry with another photo; nothing is saved.
+- What happens when processing succeeds but the page has no sales lines (blank or unreadable)?
+  The app shows a clear message that no sales were found and offers two choices: try another
+  photo, or add the rows manually; nothing is saved until the owner sends.
+- What happens when the owner adds rows manually after a no-sales-found result? She enters them in
+  the same editable preview table and sends them like any other photo's rows.
 - What happens when only some lines are uncertain? Only those rows are highlighted; the rest
   are shown normally and can still be edited.
 - What happens when the owner leaves prices or categories blank, or writes prices with decimals
@@ -187,7 +207,9 @@ send; confirm each shows a clear message and that retrying after a failed send k
 - What happens when the owner sends a preview with a highlighted row she did not change? The
   row is still sent if it has valid values; highlighting is a prompt to check, not a block.
 - What happens if the connection is lost while the photo is being processed or while sending?
-  The app shows a clear failure message and offers a retry without losing edits.
+  The app shows a clear failure message and offers a retry without losing edits; a retried send
+  keeps its original submission identifier, so it is not recorded twice if the first attempt
+  actually succeeded.
 - What happens when a photo is too large or not an image? The app handles it before processing
   and shows a clear message instead of failing silently.
 - What happens when the daily summary is opened for a date far in the past or future? The owner
@@ -220,8 +242,9 @@ send; confirm each shows a clear message and that retrying after a failed send k
   presses Send, and show a clear success message afterwards.
 - **FR-011**: System MUST allow several photos to be confirmed for the same sales date, with all
   of their rows counting toward that date and none overwriting or merging with earlier rows.
-- **FR-012**: System MUST prevent duplicate submissions from repeated Send taps while a send is
-  in progress.
+- **FR-012**: System MUST give each confirmed send a unique submission identifier and reuse that
+  same identifier on every retry of that send, so that repeated taps and retries never record the
+  same sales twice; the back end MUST ignore duplicate submissions with the same identifier.
 - **FR-013**: System MUST NOT keep the photo after processing; only the confirmed sales rows
   are retained.
 - **FR-014**: System MUST provide a daily summary where the owner chooses a date and sees the
@@ -229,13 +252,18 @@ send; confirm each shows a clear message and that retrying after a failed send k
 - **FR-015**: System MUST show a clear empty state on the daily summary when the chosen date has
   no confirmed sales.
 - **FR-016**: System MUST show clear, simple messages when the photo cannot be read, when
-  processing is slow, or when sending fails, and MUST offer a way to retry.
+  processing is slow, or when sending fails, and MUST offer a way to retry. Processing counts as
+  slow when it has not finished 15 seconds after the owner submits the photo; at that point the
+  app MUST show a still-working message and offer to keep waiting or try again.
 - **FR-017**: System MUST preserve all rows and edits in the preview when sending fails or is
   retried, and MUST warn before leaving if there are unsent edits.
 - **FR-018**: System MUST handle loading, error, and empty states on every screen.
 - **FR-019**: System MUST require no login, account, or payment from the owner.
 - **FR-020**: System MUST be usable on a phone: the full capture, review, send, and summary flow
   MUST work on a small touch screen without zooming or horizontal scrolling.
+- **FR-021**: System MUST handle a successful processing result with no sales lines by showing a
+  clear "no sales found" message and offering two choices: try another photo, or add the rows
+  manually in the editable preview table.
 
 ### Key Entities
 
@@ -245,6 +273,8 @@ send; confirm each shows a clear message and that retrying after a failed send k
 - **Photo upload**: One photo submitted for processing, together with its processing status
   (in progress, done, failed) and the extracted rows. The photo itself is not retained after
   processing.
+- **Submission**: One confirmed set of sale rows sent for a sales date, identified by a unique
+  submission identifier that stays the same across retries so a send is recorded at most once.
 - **Confirmed sale**: A sale row that the owner sent and that was saved for a sales date.
 - **Sales date**: The day the confirmed sales belong to; several photo uploads can contribute to
   the same sales date.
