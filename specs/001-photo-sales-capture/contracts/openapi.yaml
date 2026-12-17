@@ -1,0 +1,234 @@
+openapi: 3.1.0
+info:
+  title: Sales Photo App — Back End API (provisional)
+  version: 0.1.0
+  description: >
+    Contract used by the front end for photo extraction, confirmed sales submission, and the
+    daily summary. Provisional: must be reconciled with the back end repository before
+    implementation is merged. See README.md in this folder.
+servers:
+  - url: https://{api-host}
+    variables:
+      api-host:
+        default: api.example.com
+paths:
+  /sales/extractions:
+    post:
+      operationId: extractSales
+      summary: Extract sales rows from a notebook photo
+      description: >
+        Accepts one compressed JPEG photo and returns the extracted rows. The photo is processed
+        and discarded by the back end; it is never stored by the front end or returned.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [photo]
+              properties:
+                photo:
+                  type: string
+                  format: binary
+                  description: JPEG, longest edge approximately 2000px, target under 1 MB.
+      responses:
+        '200':
+          description: Extraction finished. `rows` may be empty when no sales were found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExtractionResult'
+        '422':
+          description: The photo could not be read as a sales page.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Extraction failed on the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /sales/submissions:
+    post:
+      operationId: submitSales
+      summary: Record confirmed sales for a date
+      description: >
+        Records the rows the owner confirmed. `submissionId` is an idempotency key: a repeated
+        request with the same identifier MUST NOT create duplicate rows and MUST return the same
+        result.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Submission'
+      responses:
+        '201':
+          description: Sales recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResult'
+        '200':
+          description: Duplicate submission with an already-recorded identifier; same result, no new rows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResult'
+        '422':
+          description: The submission is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The sales could not be recorded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /sales/daily-summary:
+    get:
+      operationId: getDailySummary
+      summary: Total sold for a date
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+          example: '2026-12-17'
+      responses:
+        '200':
+          description: Summary for the requested date. `rowCount` is 0 when no sales exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailySummary'
+        '400':
+          description: Missing or invalid date.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The summary could not be loaded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  securitySchemes: {}
+  schemas:
+    ExtractedRow:
+      type: object
+      required: [itemName, category, quantity, unitPrice, uncertain]
+      properties:
+        itemName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category:
+          type: string
+          maxLength: 60
+        quantity:
+          type: integer
+          minimum: 1
+        unitPrice:
+          type: number
+          minimum: 0
+          multipleOf: 0.01
+        uncertain:
+          type: boolean
+          description: True when extraction was unsure about the row.
+    ExtractionResult:
+      type: object
+      required: [extractionId, rows]
+      properties:
+        extractionId:
+          type: string
+          minLength: 1
+        rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExtractedRow'
+    SubmissionRow:
+      type: object
+      required: [itemName, category, quantity, unitPrice]
+      properties:
+        itemName:
+          type: string
+          minLength: 1
+          maxLength: 120
+        category:
+          type: string
+          maxLength: 60
+        quantity:
+          type: integer
+          minimum: 1
+        unitPrice:
+          type: number
+          minimum: 0
+          multipleOf: 0.01
+    Submission:
+      type: object
+      required: [submissionId, date, rows]
+      properties:
+        submissionId:
+          type: string
+          format: uuid
+          description: Stable idempotency key across retries of the same send.
+        date:
+          type: string
+          format: date
+        rows:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/SubmissionRow'
+    SubmissionResult:
+      type: object
+      required: [submissionId, date, total, rowCount]
+      properties:
+        submissionId:
+          type: string
+          format: uuid
+        date:
+          type: string
+          format: date
+        total:
+          type: number
+          minimum: 0
+        rowCount:
+          type: integer
+          minimum: 1
+    DailySummary:
+      type: object
+      required: [date, total, rowCount]
+      properties:
+        date:
+          type: string
+          format: date
+        total:
+          type: number
+          minimum: 0
+        rowCount:
+          type: integer
+          minimum: 0
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples: [unreadable_photo, invalid_submission, not_found, server_error]
+            message:
+              type: string
+              description: Safe, human-readable message; the front end shows its own copy.
